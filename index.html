@@ -1,0 +1,84 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VNIT Smart Gate</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:17px system-ui,sans-serif;background:#f3f5f8;color:#17202e}
+header{background:#0b2450;color:#fff;padding:14px 20px;font-weight:700}
+main{max-width:1100px;margin:auto;padding:16px}
+nav,.grid{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}.grid>*{flex:1 1 220px}
+.card{background:#fff;border:1px solid #dde2ea;border-radius:10px;padding:16px;margin-bottom:14px;overflow-x:auto}
+input,select,button{font:inherit;padding:12px;border-radius:8px;border:1px solid #bcc5d3;width:100%}
+button{background:#0b2450;color:#fff;cursor:pointer;width:auto}
+label{display:block;font-size:14px}table{width:100%;border-collapse:collapse;font-size:15px}
+td,th{text-align:left;padding:8px;border-bottom:1px solid #e3e7ee}img{width:56px;height:56px;object-fit:cover;border-radius:6px}
+.warn{background:#fff3d6}#msg{position:fixed;bottom:16px;left:16px;right:16px;background:#17202e;color:#fff;padding:14px;border-radius:8px}
+</style>
+<header>VNIT Nagpur · Smart Gate Management</header><main id="app"></main><div id="msg" hidden role="status"></div>
+<script>
+const $=s=>document.querySelector(s), app=$("#app");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const when=t=>t?new Date(t*1000).toLocaleString("en-IN"):"";
+let me, photo="", timer;
+function say(t){const m=$("#msg");m.textContent=t;m.hidden=false;clearTimeout(timer);timer=setTimeout(()=>m.hidden=true,4000)}
+async function api(path,body){
+  let r;try{r=await fetch("/api/"+path,body&&{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
+  catch{say("No connection to the server. Check and try again.");throw 0}
+  const d=await r.json();
+  if(!r.ok){if(r.status==401&&me)login();if(r.status!=401||me)say(d.error);throw d}
+  return d}
+const field=(n,l,extra="")=>`<label>${l}<input name="${n}" ${extra}></label>`;
+const select=(n,l,a)=>`<label>${l}<select name="${n}">${a.map(x=>`<option>${x}</option>`).join("")}</select></label>`;
+const data=f=>Object.fromEntries(new FormData(f));
+const gate=()=>me.gate||+$("#gate").value;
+function login(){me=null;app.innerHTML=`<form class="card" id="f" style="max-width:380px;margin:auto">${field("username","Username","required")}${field("password","Password",'type="password" required')}<p><button>Sign in</button></form>`;
+  $("#f").onsubmit=async e=>{e.preventDefault();try{await api("login",data(e.target));start()}catch(d){say(d.error||"Sign in failed")}}}
+async function start(){
+  try{me=await api("me")}catch{return login()}
+  const tabs={Entry:entry,"Inside campus":inside,History:history};if(me.role=="admin")tabs.Admin=admin;
+  app.innerHTML=`<p>${esc(me.username)} · ${me.gate?(me.gate==1?"Main Gate":"Gate "+me.gate):'<select id="gate" style="width:auto"><option value="1">Main Gate</option><option value="2">Gate 2</option><option value="3">Gate 3</option></select>'}</p><nav></nav><div id="stats" class="grid"></div><div id="view"></div>`;
+  for(const [n,fn] of [...Object.entries(tabs),["Sign out",async()=>{await api("logout");login()}]]){const b=document.createElement("button");b.textContent=n;b.onclick=fn;$("nav").append(b)}
+  entry()}
+async function stats(){const s=await api("stats");$("#stats").innerHTML=Object.entries(s).map(([k,v])=>`<div class="card">${k}<br><b style="font-size:28px">${v}</b></div>`).join("")}
+function entry(){stats();
+  $("#view").innerHTML=`<form class="card" id="s">${field("plate","Vehicle number (full or part)",'required autofocus placeholder="MH20AB1234"')}<p><button>Search</button></form><div id="r"></div>`;
+  $("#s").onsubmit=async e=>{e.preventDefault();const p=data(e.target).plate.toUpperCase().replace(/[^A-Z0-9]/g,"");const found=await api("lookup?plate="+p);
+    const exact=found.find(v=>v.plate==p);if(exact)return visit(p,exact);
+    $("#r").innerHTML=found.map(v=>`<p><button data-p="${v.plate}">${v.plate}</button>`).join("")+`<p><button id="new">Register new vehicle ${esc(p)}</button>`;
+    $("#r").querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>visit(b.dataset.p,found.find(v=>v.plate==b.dataset.p)));
+    $("#new").onclick=()=>visit(p)}}
+const PURPOSES={"Product Delivery":["Delivery company","Recipient name","Contact person"],"Food Delivery":["Delivery company","Recipient name","Contact person"],
+ "Parents Visiting Students":["Student name","Roll number","Contact number"],"Guardian Visiting Students":["Student name","Roll number","Contact number"],
+ "Guest Visiting Campus":["Reason"],"Cab Service":["Passenger name","ID or roll number","Pickup or drop details"],"Faculty/Staff Visitor":[],
+ "Contractor/Service Provider":["Company","Work description"],"Official Institute Work":["Reason"],"Personal Visit":["Reason"],"Other":["Description"]};
+function visit(plate,v){photo="";const d=v?.driver;
+  $("#r").innerHTML=`<form class="card" id="v"><h2>${esc(plate)}</h2>
+  ${v?.inside?'<p class="warn">This vehicle already has an active entry. Mark its exit under Inside campus.</p>':""}
+  ${d?`<p>${d.photo?`<img alt="Driver" src="/api/photo?id=${d.id}"> `:""}<b>${esc(d.name)}</b> · ${esc(d.mobile)} · ${esc(d.id_type)} XXXX${esc(d.id_last4)}<br>${esc(v.type)} · ${v.count} visit(s), last ${when(v.last.entry_at)} · ${esc(v.purposes.join(", "))}</p>
+   <label><input type="checkbox" name="confirmed" style="width:auto"> I checked: same driver and ID</label><label><input type="checkbox" id="diff" style="width:auto"> Different driver / details changed</label>`
+   :select("type","Vehicle type",["Car","Two-wheeler","Taxi","Auto","Truck","Delivery Vehicle","Bus","Other"])}
+  <fieldset id="drv" class="grid" ${d?"hidden disabled":""}>${field("name","Driver name","required")}${field("mobile","Mobile (optional)",'inputmode="tel"')}${select("id_type","ID type",["Driving Licence","Aadhaar Card","Other government ID"])}${field("id_last4","Last 4 of ID only",'required maxlength="4" pattern="[A-Za-z0-9]{4}"')}<label>Driver photo<input type="file" accept="image/*" capture="user" id="ph"></label></fieldset>
+  <div class="grid">${select("purpose","Purpose of visit",["",...Object.keys(PURPOSES)])}${field("person","Person to meet")}${field("destination","Hostel / department / destination")}</div>
+  <div class="grid" id="extra"></div><button>Confirm entry</button></form>`;
+  const f=$("#v");f.purpose.required=true;
+  f.purpose.onchange=()=>$("#extra").innerHTML=(PURPOSES[f.purpose.value]||[]).map(x=>field("x:"+x,x)).join("");
+  if(d)$("#diff").onchange=e=>{const x=$("#drv");x.hidden=x.disabled=!e.target.checked};
+  $("#ph").onchange=async e=>{const b=await createImageBitmap(e.target.files[0]),k=Math.min(1,640/Math.max(b.width,b.height)),c=document.createElement("canvas");c.width=b.width*k;c.height=b.height*k;c.getContext("2d").drawImage(b,0,0,c.width,c.height);photo=c.toDataURL("image/jpeg",.8)};
+  f.onsubmit=async e=>{e.preventDefault();const x=data(f),newDriver=!$("#drv").disabled;
+    const body={plate,type:x.type,gate:gate(),purpose:x.purpose,person:x.person,destination:x.destination,confirmed:!!x.confirmed,details:{}};
+    for(const k in x)if(k.startsWith("x:"))body.details[k.slice(2)]=x[k];
+    if(newDriver)body.driver={name:x.name,mobile:x.mobile,id_type:x.id_type,id_last4:x.id_last4,photo};
+    const btn=f.querySelector("button");btn.disabled=true;
+    try{say((await api("entry",body)).message);entry()}finally{btn.disabled=false}}}
+function table(list,exit){return `<table><tr><th></th><th>Vehicle / driver</th><th>Visit</th><th>Entry</th><th>${exit?"Time inside":"Exit"}</th></tr>${list.map(r=>{const m=Math.floor((Date.now()/1000-r.entry_at)/60);
+ return `<tr class="${exit&&m>480?"warn":""}"><td>${r.has_photo?`<img alt="" src="/api/photo?id=${r.driver_id}">`:""}</td><td><b>${r.plate}</b> (${esc(r.type)})<br>${esc(r.driver)}</td><td>${esc(r.purpose)}<br>${esc(r.person)} ${esc(r.destination)}<br><small>${Object.entries(JSON.parse(r.details)).filter(x=>x[1]).map(x=>esc(x.join(": "))).join(", ")}</small></td><td>Gate ${r.entry_gate}<br>${when(r.entry_at)}<br>${esc(r.entry_guard)}</td><td>${exit?`${Math.floor(m/60)}h ${m%60}m<br><button data-id="${r.id}">Mark exit</button>`:r.exit_at?`Gate ${r.exit_gate}<br>${when(r.exit_at)}<br>${esc(r.exit_guard)}`:"Inside"}</td></tr>`}).join("")}</table>`}
+async function inside(){stats();const all=await api("inside");
+  $("#view").innerHTML=`<div class="card"><div class="grid"><input id="q" placeholder="Filter: vehicle, driver, purpose or type"><select id="g"><option value="">All gates</option><option value="1">Main Gate</option><option value="2">Gate 2</option><option value="3">Gate 3</option></select></div><div id="t"></div></div>`;
+  const draw=()=>{const q=$("#q").value.toLowerCase(),g=$("#g").value;$("#t").innerHTML=table(all.filter(r=>(!g||r.entry_gate==g)&&[r.plate,r.driver,r.purpose,r.type].join(" ").toLowerCase().includes(q)),true);
+    $("#t").querySelectorAll("[data-id]").forEach(b=>b.onclick=async()=>{if(b.textContent=="Mark exit")return b.textContent="Tap again to confirm";b.disabled=true;say((await api("exit",{id:b.dataset.id,gate:gate()})).message);inside()})};
+  $("#q").oninput=$("#g").onchange=draw;draw()}
+function history(){$("#view").innerHTML=`<div class="card"><input id="q" placeholder="Search vehicle number or driver"><div id="t"></div></div>`;
+  const run=async()=>$("#t").innerHTML=table(await api("history?q="+encodeURIComponent($("#q").value)));$("#q").onchange=run;run()}
+async function admin(){const logs=await api("logs");
+  $("#view").innerHTML=`<form class="card grid" id="u">${field("username","New guard username","required")}${field("password","Password (8+)",'type="password" required minlength="8"')}<label>Gate (1 = Main)<select name="gate"><option>1</option><option>2</option><option>3</option></select></label><button>Create guard</button></form><p><a href="/api/export">Download all visits (CSV)</a></p><div class="card"><h3>Activity log</h3>${logs.map(l=>`${when(l.at)} · ${esc(l.user)} · ${esc(l.action)}<br>`).join("")}</div>`;
+  $("#u").onsubmit=async e=>{e.preventDefault();say((await api("users",data(e.target))).message);e.target.reset()}}
+start();
+</script></html>
